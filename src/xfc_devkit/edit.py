@@ -417,6 +417,15 @@ def cmd_add_conversion(install: Install, checkout: Checkout, args: argparse.Name
     ok(f"declared {', '.join(sources)} → {', '.join(targets)}")
     for mid in added:
         ok(f"required {mid} (>=0.1,<1) in [tool.xfc.requires]")
+    encoded = [f for f in sources if INTERNAL_RE.match(f)]
+    if encoded and any(not INTERNAL_RE.match(t) for t in targets):
+        print(
+            dim(
+                "  To test it, give the conformance suite input objects: "
+                f"conformance_tests(objects={{{encoded[0]!r}: factory}}) in "
+                "tests/test_conformance.py (see Reference → Testing)."
+            )
+        )
     undeclared = [
         f for f in [*sources, *targets] if f not in own and f not in _known_formats(install)
     ]
@@ -456,7 +465,11 @@ def cmd_add_setting(install: Install, checkout: Checkout, args: argparse.Namespa
                 f"[tool.xfc.config]\nschema-version = 1\n\n[tool.xfc.config.fields]\n{line}\n"
             )
     editor.save()
-    ok(f"added setting {name}; read it as self.ctx.config[{name!r}]")
+    if spec.get("secret"):
+        ok(f"added secret setting {name}; read it as self.ctx.secret({name!r})")
+        print(dim("  Users store a reference, e.g. secret:NAME (xfc-cli modules secret set NAME)"))
+    else:
+        ok(f"added setting {name}; read it as self.ctx.config[{name!r}]")
     print(dim(f"  Users change it with: xfc-cli config set {checkout.module_id} {name} VALUE"))
     return 0
 
