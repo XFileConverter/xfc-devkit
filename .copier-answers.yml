@@ -1,0 +1,11 @@
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
+_commit: b8f8317
+_src_path: gh:XFileConverter/xfc-module-template
+author: XFileConverter contributors
+core_requirement: '>=0.1,<1'
+description: 'Developer kit: create, check, test, debug, publish and release XFileConverter
+    modules'
+github_owner: XFileConverter
+kind: entrypoint
+license: MIT
+name: devkit

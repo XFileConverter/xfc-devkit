@@ -1,0 +1,22 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  # Linux and Windows gate the release. macOS is tested by ci-macos.yml, which also runs on the
+  # tag but never holds the release up (its runners are scarce).
+  test:
+    uses: XFileConverter/.github/.github/workflows/test-module.yml@v1
+    with:
+      os: '["ubuntu-latest", "windows-latest"]'
+
+  release:
+    needs: test
+    uses: XFileConverter/.github/.github/workflows/release-module.yml@v1
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    secrets: inherit
