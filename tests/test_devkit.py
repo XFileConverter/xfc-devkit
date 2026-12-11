@@ -1,0 +1,192 @@
+"""Devkit commands on a hand-made module checkout, without network or terminal."""
+
+from __future__ import annotations
+
+import json
+import tomllib
+from pathlib import Path
+
+import pytest
+
+from xfc_devkit import edit, github
+from xfc_devkit.edit import _insert_point, toml_value
+from xfc_devkit.env import Checkout
+from xfc_devkit.main import run
+from xfc_devkit.scaffold import check_name
+
+PYPROJECT = """\
+[project]
+name = "xfc-conv-demo"
+version = "0.1.0"
+description = "Demo converter"
+requires-python = ">=3.13"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/someone/xfc-conv-demo"
+
+# ---- manifest ----
+[tool.xfc]
+schema = 1
+id = "conv.demo"
+kind = "converter"
+platforms = ["linux", "macos", "windows"]
+
+[tool.xfc.requires]
+"xfc.core" = ">=0.4,<1"
+
+[tool.xfc.converter]
+entry = "xfc_conv_demo.plugin:DemoConverter"
+
+# ruff settings
+[tool.ruff]
+line-length = 100
+"""
+
+
+@pytest.fixture
+def module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    d = tmp_path / "xfc-conv-demo"
+    (d / "src" / "xfc_conv_demo").mkdir(parents=True)
+    (d / "src" / "xfc_conv_demo" / "__init__.py").write_text("")
+    (d / "pyproject.toml").write_text(PYPROJECT)
+    root = tmp_path / "root"
+    (root / "state").mkdir(parents=True)
+    (root / "state" / "installed.json").write_text(json.dumps({"schema": 1, "modules": {}}))
+    monkeypatch.setenv("XFC_ROOT", str(root))
+    monkeypatch.delenv("XFC_SNAPSHOT", raising=False)
+    monkeypatch.setenv("XFC_DEVKIT_NONINTERACTIVE", "1")
+    monkeypatch.setattr(edit, "_known_formats", lambda install: {})
+    monkeypatch.chdir(d)
+    return d
+
+
+def xfc(module: Path) -> dict:
+    return tomllib.loads((module / "pyproject.toml").read_text())["tool"]["xfc"]
+
+
+def test_help() -> None:
+    assert run([]) == 0
+
+
+@pytest.mark.parametrize(
+    ("kind", "name", "ok"),
+    [
+        ("converter", "pillow", True),
+        ("converter", "image-magick", True),
+        ("converter", "Pillow", False),
+        ("converter", "a--b", False),
+        ("entrypoint", "dev", False),
+        ("converter", "dev", True),
+    ],
+)
+def test_check_name(kind: str, name: str, ok: bool) -> None:
+    assert (check_name(kind, name) is None) is ok
+
+
+def test_toml_value() -> None:
+    assert toml_value({"type": "int", "default": 90, "ok": True}) == (
+        '{ type = "int", default = 90, ok = true }'
+    )
+    assert toml_value(['a"b', 1.5]) == '["a\\"b", 1.5]'
+
+
+def test_insert_point_before_comment_of_next_table() -> None:
+    at = _insert_point(PYPROJECT)
+    assert PYPROJECT[at:].startswith("# ruff settings\n[tool.ruff]")
+
+
+def test_add_format_conversion_setting(module: Path) -> None:
+    assert (
+        run(
+            [
+                "add",
+                "format",
+                "--id",
+                "text/plain",
+                "--label",
+                "Text",
+                "--category",
+                "text",
+                "--ext",
+                "txt",
+                "--magic",
+                "0:efbbbf",
+            ]
+        )
+        == 0
+    )
+    assert (
+        run(
+            [
+                "add",
+                "format",
+                "--id",
+                "text/x-shout",
+                "--label",
+                "Shout",
+                "--category",
+                "text",
+                "--ext",
+                "shout",
+            ]
+        )
+        == 0
+    )
+    assert (
+        run(
+            [
+                "add",
+                "conversion",
+                "--from",
+                "text/plain",
+                "--to",
+                "text/x-shout",
+                "--option",
+                "exclaim:bool:true",
+                "--cost",
+                "2",
+            ]
+        )
+        == 0
+    )
+    assert run(["add", "setting", "suffix", "--type", "str", "--default", "!"]) == 0
+    assert run(["add", "setting", "times", "--type", "int", "--default", "2"]) == 0
+    data = xfc(module)
+    assert [f["id"] for f in data["formats"]] == ["text/plain", "text/x-shout"]
+    assert data["formats"][0]["magic"] == [{"offset": 0, "hex": "efbbbf"}]
+    conv = data["conversions"][0]
+    assert conv["cost"] == 2 and conv["options"]["exclaim"]["default"] is True
+    assert data["config"]["fields"]["suffix"]["default"] == "!"
+    assert data["config"]["fields"]["times"]["default"] == 2
+    assert (module / "pyproject.toml").read_text().rstrip().endswith("line-length = 100")
+
+
+def test_internal_format_adds_requirement(module: Path) -> None:
+    assert run(["add", "conversion", "--from", "xfc/raster", "--to", "image/x-demo"]) == 0
+    assert xfc(module)["requires"]["fmt.raster"] == ">=0.1,<1"
+
+
+def test_invalid_edit_leaves_file_unchanged(module: Path) -> None:
+    before = (module / "pyproject.toml").read_text()
+    assert run(["add", "format", "--id", "xfc/demo", "--label", "x"]) == 1
+    assert run(["add", "conversion", "--from", "not a format", "--to", "text/plain"]) == 1
+    assert (module / "pyproject.toml").read_text() == before
+
+
+def test_register_url(module: Path) -> None:
+    url = github.register_url(Checkout(module))
+    assert url.startswith("https://github.com/XFileConverter/xfc-registry/issues/new?")
+    assert "id=conv.demo" in url and "repo=someone%2Fxfc-conv-demo" in url
+
+
+def test_info(module: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(["info"]) == 0
+    out = capsys.readouterr().out
+    assert "conv.demo 0.1.0 (converter)" in out and "not installed" in out
+
+
+def test_outside_a_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("XFC_ROOT", str(tmp_path))
+    assert run(["info"]) == 1

@@ -8,7 +8,9 @@ requires-python = ">=3.13"
 authors = [{ name = "XFileConverter contributors" }]
 # Python packages this module needs at runtime. The manager installs them into this
 # module's own environment. Never list other XFC modules here; use [tool.xfc.requires].
-dependencies = []
+dependencies = [
+    "copier>=9.4,<10",  # renders xfc-module-template (`xfc-devkit new`, `update-template`)
+]
 
 [project.urls]
 Repository = "https://github.com/XFileConverter/xfc-devkit"
@@ -17,10 +19,12 @@ Repository = "https://github.com/XFileConverter/xfc-devkit"
 dev = [
     "pytest>=8",
     "xfc-core",  # provided by the manager at runtime; installed here only for development
+    "xfc-manager",  # likewise (required in [tool.xfc.requires])
 ]
 
 [tool.uv.sources]
 xfc-core = { git = "https://github.com/XFileConverter/xfc-core", branch = "main" }
+xfc-manager = { git = "https://github.com/XFileConverter/xfc-manager", branch = "main" }
 
 [build-system]
 requires = ["uv_build>=0.13,<1"]
@@ -36,7 +40,8 @@ kind = "entrypoint"
 platforms = ["linux", "macos", "windows"]
 
 [tool.xfc.requires]
-"xfc.core" = ">=0.1,<1"
+"xfc.core" = ">=0.4,<1"
+"xfc.manager" = ">=0.3,<1"
 
 [tool.xfc.entrypoint]
 launcher = "xfc-devkit"
