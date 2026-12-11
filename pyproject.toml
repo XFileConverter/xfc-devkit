@@ -1,6 +1,6 @@
 [project]
 name = "xfc-devkit"
-version = "0.1.0"
+version = "0.2.0"
 description = "Developer kit: create, check, test, debug, publish and release XFileConverter modules"
 readme = "README.md"
 license = "MIT"
