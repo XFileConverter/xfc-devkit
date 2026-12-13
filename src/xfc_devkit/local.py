@@ -82,11 +82,19 @@ def ensure_requirements(install: Install, checkout: Checkout) -> None:
         raise DevkitError("the module can't run without its requirements")
 
 
+def needs_venv(checkout: Checkout) -> bool:
+    """Converters and entry points always run in their own .venv; format and library modules
+    only need one for Python dependencies of their own (core puts it on the path of the
+    modules that require them)."""
+    deps = checkout.data().get("project", {}).get("dependencies")
+    return checkout.kind not in SHARED_KINDS or bool(deps)
+
+
 def link(install: Install, checkout: Checkout, *, no_sync: bool = False) -> None:
     if checkout.kind in ("core", "manager"):
         raise DevkitError("core and manager checkouts are linked with xfc-dev's dev root")
     ensure_requirements(install, checkout)
-    if not no_sync and checkout.kind not in SHARED_KINDS:
+    if not no_sync and needs_venv(checkout):
         sync(install, checkout)
     rec = install.installed().get(checkout.module_id)
     ref = install.manager().link(checkout.dir)

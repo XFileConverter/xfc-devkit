@@ -173,6 +173,14 @@ def provide_requirements(install: Install, checkout: Checkout) -> str | None:
         shutil.copytree(
             rec.dir, dest, ignore=shutil.ignore_patterns(".venv", ".git", "__pycache__")
         )
+        if (rec.dir / ".venv").is_dir():
+            # its Python dependencies: core puts this venv on the path of modules requiring it
+            shutil.copytree(
+                rec.dir / ".venv",
+                dest / ".venv",
+                symlinks=True,
+                ignore=shutil.ignore_patterns("__pycache__"),
+            )
         for req in load_manifest(dest).requires:
             if kind_of_id(req) in SHARED_KINDS and req in installed:
                 todo.append(req)

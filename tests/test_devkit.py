@@ -299,3 +299,17 @@ def test_release_warns_from_1_0(repo: Path, capsys: pytest.CaptureFixture[str]) 
 
 def _read(repo: Path) -> str:
     return (repo / "pyproject.toml").read_text()
+
+
+def test_shared_modules_with_dependencies_get_a_venv(module: Path) -> None:
+    from xfc_devkit.local import needs_venv
+
+    pyproject = module / "pyproject.toml"
+    assert needs_venv(Checkout(module))  # converter
+    text = (
+        pyproject.read_text().replace('"conv.demo"', '"lib.demo"').replace("converter", "library")
+    )
+    pyproject.write_text(text)
+    assert not needs_venv(Checkout(module))
+    pyproject.write_text(text.replace("dependencies = []", 'dependencies = ["pillow>=11"]'))
+    assert needs_venv(Checkout(module))
