@@ -189,8 +189,7 @@ def cmd_release(install: Install, args: argparse.Namespace) -> int:
 
 
 def check_new_version(checkout: Checkout, version: str) -> None:
-    """Refuse a version lower than the current one or not higher than an existing release tag;
-    warn about 1.0.0 and later (XFileConverter's own modules stay below 1.0.0)."""
+    """Refuse a version lower than the current one or not higher than an existing release tag."""
     new = Version.parse(version)
     current = checkout.version
     try:
@@ -209,11 +208,6 @@ def check_new_version(checkout: Checkout, version: str) -> None:
             pass
     if released and new <= max(released):
         raise DevkitError(f"{version} is not higher than the latest release v{max(released)}")
-    if new.major >= 1:
-        warn(
-            f"{version} is 1.0.0 or later: that promises a stable module (a major version "
-            "change for every incompatible change)"
-        )
 
 
 def register_url(checkout: Checkout) -> str:

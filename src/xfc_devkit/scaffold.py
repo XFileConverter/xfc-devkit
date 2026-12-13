@@ -192,7 +192,7 @@ def core_requirement() -> str:
     try:
         v = Version.parse(core_version)
     except VersionError:  # e.g. "0+unknown" outside an installation
-        return ">=0.1,<1"
+        return ">=1.0,<2"
     return f">={v.major}.{v.minor},<{v.major + 1}"
 
 

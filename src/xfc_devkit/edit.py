@@ -423,6 +423,19 @@ def _check_cost(text: str) -> str | None:
     return None
 
 
+def requirement_for(install: Install, module_id: str) -> str:
+    """The range to require a shared module with: from the installed version's minor up to the
+    next major version (``>=1.2,<2``); ``>=1.0,<2`` when it isn't installed."""
+    rec = install.installed().get(module_id)
+    try:
+        v = Version.parse(rec.version) if rec is not None else None
+    except VersionError:
+        v = None
+    if v is None:
+        return ">=1.0,<2"
+    return f">={v.major}.{v.minor},<{v.major + 1}"
+
+
 def cmd_add_conversion(install: Install, checkout: Checkout, args: argparse.Namespace) -> int:
     if checkout.kind != "converter":
         raise DevkitError("only converter modules declare conversions")
@@ -453,10 +466,12 @@ def cmd_add_conversion(install: Install, checkout: Checkout, args: argparse.Name
             options[name] = spec
 
     editor = ManifestEditor(checkout)
-    added = []
+    added: dict[str, str] = {}
     for fid in [*sources, *targets]:
-        if INTERNAL_RE.match(fid) and editor.add_requirement(format_module_id(fid), ">=0.1,<1"):
-            added.append(format_module_id(fid))
+        mid = format_module_id(fid) if INTERNAL_RE.match(fid) else None
+        spec = requirement_for(install, mid) if mid else ""
+        if mid and editor.add_requirement(mid, spec):
+            added[mid] = spec
     block = "[[tool.xfc.conversions]]\n" + "".join(
         f"{k} = {toml_value(v)}\n" for k, v in entry.items()
     )
@@ -467,8 +482,8 @@ def cmd_add_conversion(install: Install, checkout: Checkout, args: argparse.Name
     editor.append_tables(block)
     editor.save()
     ok(f"declared {', '.join(sources)} → {', '.join(targets)}")
-    for mid in added:
-        ok(f"required {mid} (>=0.1,<1) in [tool.xfc.requires]")
+    for mid, spec in added.items():
+        ok(f"required {mid} ({spec}) in [tool.xfc.requires]")
     encoded = [f for f in sources if INTERNAL_RE.match(f)]
     if encoded and any(not INTERNAL_RE.match(t) for t in targets):
         print(

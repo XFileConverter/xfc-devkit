@@ -165,7 +165,7 @@ def test_add_format_conversion_setting(module: Path) -> None:
 
 def test_internal_format_adds_requirement(module: Path) -> None:
     assert run(["add", "conversion", "--from", "xfc/raster", "--to", "image/x-demo"]) == 0
-    assert xfc(module)["requires"]["fmt.raster"] == ">=0.1,<1"
+    assert xfc(module)["requires"]["fmt.raster"] == ">=1.0,<2"  # not installed in the test root
 
 
 def test_invalid_edit_leaves_file_unchanged(module: Path) -> None:
@@ -204,8 +204,10 @@ def test_core_requirement_follows_installed_core(monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(xfc_core, "__version__", "0.5.2")
     assert scaffold.core_requirement() == ">=0.5,<1"
+    monkeypatch.setattr(xfc_core, "__version__", "1.2.0")
+    assert scaffold.core_requirement() == ">=1.2,<2"
     monkeypatch.setattr(xfc_core, "__version__", "0+unknown")
-    assert scaffold.core_requirement() == ">=0.1,<1"
+    assert scaffold.core_requirement() == ">=1.0,<2"
 
 
 def test_secret_setting_raises_core_floor(module: Path) -> None:
@@ -291,9 +293,8 @@ def test_release_rolls_back_on_interrupt(repo: Path, monkeypatch: pytest.MonkeyP
     assert (repo / "pyproject.toml").read_text() == before
 
 
-def test_release_warns_from_1_0(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_release_1_0(repo: Path) -> None:
     assert run(["release", "1.0.0", "--no-push"]) == 0
-    assert "1.0.0 or later" in capsys.readouterr().err
     assert tomllib.loads(_read(repo))["project"]["version"] == "1.0.0"
 
 
