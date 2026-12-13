@@ -34,7 +34,7 @@ kind = "converter"
 platforms = ["linux", "macos", "windows"]
 
 [tool.xfc.requires]
-"xfc.core" = ">=0.4,<1"
+"xfc.core" = ">=0.4,<2"
 
 [tool.xfc.converter]
 entry = "xfc_conv_demo.plugin:DemoConverter"
@@ -213,18 +213,18 @@ def test_core_requirement_follows_installed_core(monkeypatch: pytest.MonkeyPatch
 def test_secret_setting_raises_core_floor(module: Path) -> None:
     assert run(["add", "setting", "token", "--type", "str", "--default", "", "--secret"]) == 0
     data = xfc(module)
-    assert data["requires"]["xfc.core"] == ">=0.5,<1"
+    assert data["requires"]["xfc.core"] == ">=0.5,<2"
     assert data["config"]["fields"]["token"]["secret"] is True
     # already high enough: unchanged
     assert run(["add", "setting", "other", "--type", "str", "--default", "", "--secret"]) == 0
-    assert xfc(module)["requires"]["xfc.core"] == ">=0.5,<1"
+    assert xfc(module)["requires"]["xfc.core"] == ">=0.5,<2"
 
 
 def test_secret_setting_keeps_higher_floor(module: Path) -> None:
     pyproject = module / "pyproject.toml"
-    pyproject.write_text(pyproject.read_text().replace(">=0.4,<1", ">=0.6,<1"))
+    pyproject.write_text(pyproject.read_text().replace(">=0.4,<2", ">=0.6,<2"))
     assert run(["add", "setting", "token", "--type", "str", "--default", "", "--secret"]) == 0
-    assert xfc(module)["requires"]["xfc.core"] == ">=0.6,<1"
+    assert xfc(module)["requires"]["xfc.core"] == ">=0.6,<2"
 
 
 def test_check_cost() -> None:
