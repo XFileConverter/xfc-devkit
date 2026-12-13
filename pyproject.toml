@@ -18,6 +18,7 @@ Repository = "https://github.com/XFileConverter/xfc-devkit"
 [dependency-groups]
 dev = [
     "pytest>=8",
+    "ruff>=0.14",
     "xfc-core",  # provided by the manager at runtime; installed here only for development
     "xfc-manager",  # likewise (required in [tool.xfc.requires])
 ]
