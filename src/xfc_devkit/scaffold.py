@@ -33,6 +33,8 @@ RESERVED_ENTRY_NAMES = {
     "format",
     "lib",
 }
+# xfc-<name> of an entry point must not look like xfc-conv-…, xfc-format-…, xfc-lib-…
+RESERVED_ENTRY_PREFIXES = ("conv-", "format-", "lib-")
 
 
 def add_parsers(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
@@ -115,6 +117,7 @@ def cmd_new(install: Install, args: argparse.Namespace) -> int:
         "license": license_,
         "author": author,
         "github_owner": owner,
+        "core_requirement": core_requirement(),
     }
     try:
         run_copy(
@@ -179,11 +182,31 @@ def cmd_new(install: Install, args: argparse.Namespace) -> int:
     return 0
 
 
+def core_requirement() -> str:
+    """The xfc.core range for a new module: from this installation's core minor version (the
+    API the author develops against) up to the next major version."""
+    from xfc_core import __version__ as core_version
+    from xfc_core.errors import VersionError
+    from xfc_core.versions import Version
+
+    try:
+        v = Version.parse(core_version)
+    except VersionError:  # e.g. "0+unknown" outside an installation
+        return ">=0.1,<1"
+    return f">={v.major}.{v.minor},<{v.major + 1}"
+
+
 def check_name(kind: str, name: str) -> str | None:
     if not NAME_RE.match(name):
         return "use lowercase letters and digits, separated by single dashes (e.g. 'pillow')"
     if kind == "entrypoint" and name in RESERVED_ENTRY_NAMES:
         return f"'{name}' collides with an XFileConverter infrastructure repository name"
+    if kind == "entrypoint" and name.startswith(RESERVED_ENTRY_PREFIXES):
+        prefix = next(p for p in RESERVED_ENTRY_PREFIXES if name.startswith(p))
+        return (
+            f"entry point names can't start with '{prefix}': xfc-{name} would look like the "
+            "repository of another kind of module"
+        )
     if len(name) > 40:
         return "keep the name under 40 characters"
     return None

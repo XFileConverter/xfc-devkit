@@ -14,6 +14,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from xfc_core.errors import VersionError
 from xfc_core.manifest import (
     EXT_RE,
     FIELD_NAME_RE,
@@ -23,10 +24,12 @@ from xfc_core.manifest import (
     format_module_id,
     validate,
 )
+from xfc_core.versions import SpecifierSet, Version
 
 from .env import Checkout, Install
 from .util import DevkitError, ask, confirm, dim, interactive, ok, split_list, table, warn
 
+SECRET_CORE = "0.5"  # ModuleContext.secret() appeared in core 0.5
 FIELD_TYPES = ("str", "int", "float", "bool", "enum", "path")
 CATEGORIES = ("image", "audio", "video", "document", "archive", "data", "text", "font", "other")
 
@@ -176,6 +179,45 @@ class ManifestEditor:
             end += nxt.end()
         self.text = self.text[:end] + line + "\n" + self.text[end:]
         return True
+
+    def raise_core_floor(self, floor: str) -> str | None:
+        """Make the xfc.core requirement exclude versions below ``floor`` (MAJOR.MINOR); keeps
+        its other clauses. Returns the new specifier, or None if it already did."""
+        requires = self.checkout.xfc.get("requires", {})
+        spec = str(requires.get("xfc.core", ""))
+        low = Version.parse(f"{floor}.0")
+        clauses = [c.strip() for c in spec.split(",") if c.strip()]
+        kept, has_floor = [], False
+        for c in clauses:
+            m = re.match(r"^(>=|>|~=|==)\s*([0-9.]+)(?:\.\*)?$", c)
+            if m:
+                parts = (m.group(2).split(".") + ["0", "0"])[:3]
+                try:
+                    bound = Version.parse(".".join(str(int(x)) for x in parts))
+                except (VersionError, ValueError):
+                    bound = None
+                if bound is not None and bound >= low:
+                    has_floor = True
+                elif m.group(1) in (">=", ">"):
+                    continue  # a lower floor: replaced below
+            kept.append(c)
+        if has_floor:
+            return None
+        new_spec = ",".join([f">={floor}", *(c for c in kept if not c.startswith(("==", "~=")))])
+        from xfc_core import __version__ as core_version
+
+        if not SpecifierSet(new_spec).contains(core_version, prereleases=True):
+            raise DevkitError(
+                f'the module needs core {floor} or later, but "xfc.core" = "{spec}" excludes it '
+                f"(this installation has core {core_version}): widen it first"
+            )
+        line = f'"xfc.core" = {toml_value(new_spec)}'
+        self.text, n = re.subn(
+            r'(?m)^[ \t]*"?xfc\.core"?[ \t]*=[^\n]*$', lambda _m: line, self.text, count=1
+        )
+        if n == 0 and not self.add_requirement("xfc.core", new_spec):
+            return None
+        return new_spec
 
     def save(self) -> None:
         self.path.write_text(self.text, encoding="utf-8")
@@ -371,6 +413,16 @@ def _ask_field(name: str | None = None, *, setting: bool = False) -> tuple[str, 
     return name, spec
 
 
+def _check_cost(text: str) -> str | None:
+    try:
+        cost = float(text)
+    except ValueError:
+        return "enter a number, e.g. 1 or 2.5"
+    if not math.isfinite(cost) or cost <= 0:
+        return "the cost must be a number > 0"
+    return None
+
+
 def cmd_add_conversion(install: Install, checkout: Checkout, args: argparse.Namespace) -> int:
     if checkout.kind != "converter":
         raise DevkitError("only converter modules declare conversions")
@@ -386,7 +438,7 @@ def cmd_add_conversion(install: Install, checkout: Checkout, args: argparse.Name
     entry: dict[str, Any] = {"from": sources, "to": targets}
     cost = args.cost
     if cost is None and interactive():
-        cost = float(ask("Cost (relative effort/quality loss; > 0)", "1"))
+        cost = float(ask("Cost (relative effort/quality loss; > 0)", "1", check=_check_cost))
     if cost is not None and cost != 1:
         if cost <= 0:
             raise DevkitError("cost must be > 0")
@@ -464,7 +516,10 @@ def cmd_add_setting(install: Install, checkout: Checkout, args: argparse.Namespa
             editor.append_tables(
                 f"[tool.xfc.config]\nschema-version = 1\n\n[tool.xfc.config.fields]\n{line}\n"
             )
+    raised = editor.raise_core_floor(SECRET_CORE) if spec.get("secret") else None
     editor.save()
+    if raised:
+        ok(f'required "xfc.core" = "{raised}" (ctx.secret needs core {SECRET_CORE} or later)')
     if spec.get("secret"):
         ok(f"added secret setting {name}; read it as self.ctx.secret({name!r})")
         print(dim("  Users store a reference, e.g. secret:NAME (xfc-cli modules secret set NAME)"))

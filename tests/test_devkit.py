@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from xfc_devkit import edit, github
+from xfc_devkit import edit, github, scaffold
 from xfc_devkit.edit import _insert_point, toml_value
 from xfc_devkit.env import Checkout
 from xfc_devkit.main import run
@@ -191,6 +191,45 @@ def test_outside_a_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("XFC_ROOT", str(tmp_path))
     assert run(["info"]) == 1
+
+
+@pytest.mark.parametrize("name", ["conv-pillow", "format-raster", "lib-image"])
+def test_entry_names_that_look_like_other_kinds(name: str) -> None:
+    assert check_name("entrypoint", name) is not None
+    assert check_name("converter", name) is None
+
+
+def test_core_requirement_follows_installed_core(monkeypatch: pytest.MonkeyPatch) -> None:
+    import xfc_core
+
+    monkeypatch.setattr(xfc_core, "__version__", "0.5.2")
+    assert scaffold.core_requirement() == ">=0.5,<1"
+    monkeypatch.setattr(xfc_core, "__version__", "0+unknown")
+    assert scaffold.core_requirement() == ">=0.1,<1"
+
+
+def test_secret_setting_raises_core_floor(module: Path) -> None:
+    assert run(["add", "setting", "token", "--type", "str", "--default", "", "--secret"]) == 0
+    data = xfc(module)
+    assert data["requires"]["xfc.core"] == ">=0.5,<1"
+    assert data["config"]["fields"]["token"]["secret"] is True
+    # already high enough: unchanged
+    assert run(["add", "setting", "other", "--type", "str", "--default", "", "--secret"]) == 0
+    assert xfc(module)["requires"]["xfc.core"] == ">=0.5,<1"
+
+
+def test_secret_setting_keeps_higher_floor(module: Path) -> None:
+    pyproject = module / "pyproject.toml"
+    pyproject.write_text(pyproject.read_text().replace(">=0.4,<1", ">=0.6,<1"))
+    assert run(["add", "setting", "token", "--type", "str", "--default", "", "--secret"]) == 0
+    assert xfc(module)["requires"]["xfc.core"] == ">=0.6,<1"
+
+
+def test_check_cost() -> None:
+    assert edit._check_cost("2.5") is None
+    assert edit._check_cost("abc") is not None
+    assert edit._check_cost("0") is not None
+    assert edit._check_cost("nan") is not None
 
 
 def git(module: Path, *args: str) -> None:
