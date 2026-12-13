@@ -539,7 +539,7 @@ source = { git = "https://github.com/XFileConverter/xfc-core?branch=main#1ca6278
 
 [[package]]
 name = "xfc-devkit"
-version = "0.2.0"
+version = "1.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "copier" },
