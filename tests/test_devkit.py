@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import tomllib
 from pathlib import Path
 
@@ -190,3 +191,72 @@ def test_outside_a_module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("XFC_ROOT", str(tmp_path))
     assert run(["info"]) == 1
+
+
+def git(module: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=module, check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo(module: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    for who in ("AUTHOR", "COMMITTER"):  # CI runners have no git identity
+        monkeypatch.setenv(f"GIT_{who}_NAME", "Test")
+        monkeypatch.setenv(f"GIT_{who}_EMAIL", "test@example.invalid")
+    git(module, "init", "-q", "-b", "main")
+    git(module, "add", "-A")
+    git(module, "commit", "-q", "-m", "init")
+    return module
+
+
+@pytest.mark.parametrize("version", ["0.0.9", "0.1.0rc1"])
+def test_release_refuses_lower_version(repo: Path, version: str) -> None:
+    before = (repo / "pyproject.toml").read_text()
+    assert run(["release", version, "--no-push"]) == 1
+    assert (repo / "pyproject.toml").read_text() == before
+
+
+def test_release_refuses_version_not_above_latest_tag(repo: Path) -> None:
+    git(repo, "tag", "v0.3.0")
+    assert run(["release", "0.2.0", "--no-push"]) == 1
+    assert run(["release", "0.3.0", "--no-push"]) == 1
+
+
+def test_release_rolls_back_untracked_lock(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # uv.lock exists but isn't tracked: `git checkout -- uv.lock` would fail; files must still
+    # be restored
+    (repo / "uv.lock").write_text("lock before\n")
+    before = (repo / "pyproject.toml").read_text()
+
+    def failing_run(cmd, cwd=None, **kw):  # type: ignore[no-untyped-def]
+        (repo / "uv.lock").write_text("changed\n")
+        raise github.DevkitError("uv lock failed")
+
+    monkeypatch.setattr(github, "run", failing_run)
+    monkeypatch.setattr(github.Install, "uv", "uv", raising=False)
+    monkeypatch.setattr(github.Install, "python", Path("python"), raising=False)
+    assert run(["release", "0.2.0", "--no-push"]) == 1
+    assert (repo / "pyproject.toml").read_text() == before
+    assert (repo / "uv.lock").read_text() == "lock before\n"
+
+
+def test_release_rolls_back_on_interrupt(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    before = (repo / "pyproject.toml").read_text()
+
+    def validate(module_dir: Path) -> list:
+        if _read(repo) != before:  # the check after the version was written
+            raise KeyboardInterrupt
+        return []
+
+    monkeypatch.setattr(github, "validate", validate)
+    assert run(["release", "0.2.0", "--no-push"]) == 130
+    assert (repo / "pyproject.toml").read_text() == before
+
+
+def test_release_warns_from_1_0(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(["release", "1.0.0", "--no-push"]) == 0
+    assert "1.0.0 or later" in capsys.readouterr().err
+    assert tomllib.loads(_read(repo))["project"]["version"] == "1.0.0"
+
+
+def _read(repo: Path) -> str:
+    return (repo / "pyproject.toml").read_text()

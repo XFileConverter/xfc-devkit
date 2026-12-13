@@ -7,7 +7,9 @@ import re
 import urllib.parse
 import webbrowser
 
+from xfc_core.errors import VersionError
 from xfc_core.manifest import validate
+from xfc_core.versions import Version
 
 from .env import ORG, REGISTRY_REPO, Checkout, Install
 from .util import DevkitError, confirm, dim, ok, output, run, step, warn, which
@@ -140,20 +142,29 @@ def cmd_release(install: Install, args: argparse.Namespace) -> int:
     if output(["git", "rev-parse", "-q", "--verify", f"refs/tags/{tag}"], checkout.dir):
         raise DevkitError(f"tag {tag} already exists")
 
+    check_new_version(checkout, version)
+    errors = [p for p in validate(checkout.dir) if p.level == "error"]
+    if errors:
+        raise DevkitError("manifest errors:\n" + "\n".join(f"  {p}" for p in errors))
+
     text = checkout.pyproject.read_text(encoding="utf-8")
     new_text, n = re.subn(r'(?m)^version = "[^"]*"', f'version = "{version}"', text, count=1)
     if n != 1:
         raise DevkitError('no `version = "…"` line in pyproject.toml')
+    lock_path = checkout.dir / "uv.lock"
+    lock_before = lock_path.read_bytes() if lock_path.is_file() else None
     checkout.pyproject.write_text(new_text, encoding="utf-8")
     step("lock and validate")
     try:
-        if (checkout.dir / "uv.lock").exists():
+        if lock_before is not None:
             run(install.uv_cmd("lock", "-q", "--python", install.python), checkout.dir)
         errors = [p for p in validate(checkout.dir) if p.level == "error"]
         if errors:
             raise DevkitError("manifest errors:\n" + "\n".join(f"  {p}" for p in errors))
-    except DevkitError:
-        checkout.git("checkout", "--", "pyproject.toml", "uv.lock", check=False)
+    except BaseException:  # DevkitError, KeyboardInterrupt…: put the files back as they were
+        checkout.pyproject.write_text(text, encoding="utf-8")
+        if lock_before is not None:
+            lock_path.write_bytes(lock_before)
         raise
     lock = ["uv.lock"] if (checkout.dir / "uv.lock").exists() else []
     checkout.git("add", "pyproject.toml", *lock)
@@ -175,6 +186,34 @@ def cmd_release(install: Install, args: argparse.Namespace) -> int:
     if repo:
         ok(f"pushed; follow the release at https://github.com/{repo}/actions")
     return 0
+
+
+def check_new_version(checkout: Checkout, version: str) -> None:
+    """Refuse a version lower than the current one or not higher than an existing release tag;
+    warn about 1.0.0 and later (XFileConverter's own modules stay below 1.0.0)."""
+    new = Version.parse(version)
+    current = checkout.version
+    try:
+        cur = Version.parse(current)
+    except VersionError:
+        warn(f"the current version {current!r} is not a version like 0.1.0; not comparing")
+    else:
+        if new < cur:
+            raise DevkitError(f"{version} is lower than the current version {current}")
+    tags = output(["git", "tag", "--list", "v*"], checkout.dir) or ""
+    released = []
+    for t in tags.split():
+        try:
+            released.append(Version.parse(t.removeprefix("v")))
+        except VersionError:
+            pass
+    if released and new <= max(released):
+        raise DevkitError(f"{version} is not higher than the latest release v{max(released)}")
+    if new.major >= 1:
+        warn(
+            f"{version} is 1.0.0 or later: that promises a stable module (a major version "
+            "change for every incompatible change)"
+        )
 
 
 def register_url(checkout: Checkout) -> str:
